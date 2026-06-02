@@ -1,0 +1,25 @@
+services:
+  - type: web
+    name: candidateai-linked-in
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /
+    autoDeploy: true
+    envVars:
+      - key: ASPNETCORE_ENVIRONMENT
+        value: Production
+      - key: PDL__ApiKey
+        sync: false
+      - key: AzureOpenAI__Endpoint
+        sync: false
+      - key: AzureOpenAI__ApiKey
+        sync: false
+      - key: AzureOpenAI__DeploymentName
+        sync: false
+      - key: Azure__TenantId
+        sync: false
+      - key: Azure__ClientId
+        sync: false
+      - key: Azure__ClientSecret
+        sync: false

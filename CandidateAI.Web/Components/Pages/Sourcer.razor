@@ -1,0 +1,458 @@
+@page "/sourcer"
+@using Microsoft.AspNetCore.Components.Forms
+@using System.Text.Json
+@using CandidateAI.Web.Models
+@using CandidateAI.Web.Services
+@inject PDLService PDLService
+@inject AIService AIService
+@inject StorageService StorageService
+@inject NavigationManager NavigationManager
+@inject IJSRuntime JSRuntime
+@rendermode InteractiveServer
+
+<PageTitle>LinkedIn Candidate Sourcer</PageTitle>
+
+<style>
+    .modal-backdrop-custom {
+        position: fixed;
+        top: 0;
+        left: 0;
+        width: 100vw;
+        height: 100vh;
+        background: rgba(0,0,0,0.6);
+        z-index: 1050;
+        display: block;
+        overflow-y: auto;
+    }
+</style>
+
+<div class="container mt-4">
+    <h1 class="mb-4">LinkedIn Candidate Sourcer</h1>
+    
+    <div class="card p-4 shadow-sm mb-4 border-info">
+        <h5 class="text-info fw-bold mb-3">✨ Auto-Fill from Job Description</h5>
+        <div class="row g-3">
+            <div class="col-12">
+                <textarea @bind="rawJobDescription" class="form-control" rows="3" placeholder="Paste your Job Description here..."></textarea>
+            </div>
+            <div class="col-12 text-end">
+                <button class="btn btn-outline-info" @onclick="ExtractFromJD" disabled="@isExtracting">
+                    @if (isExtracting)
+                    {
+                        <span class="spinner-border spinner-border-sm me-2"></span><span>Analyzing JD...</span>
+                    }
+                    else 
+                    {
+                        <span>Extract Requirements</span>
+                    }
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <div class="card p-4 shadow-sm mb-4">
+        <div class="row g-3">
+            <div class="col-md-6">
+                <label class="form-label fw-bold">Mandatory Skills (comma-separated) <span class="text-danger">*</span></label>
+                <input @bind="mandatorySkills" class="form-control" placeholder="e.g. C#, .NET" />
+                <small class="text-muted">Candidates MUST have these skills</small>
+            </div>
+            <div class="col-md-6">
+                <label class="form-label fw-bold">Optional Skills (comma-separated)</label>
+                <input @bind="optionalSkills" class="form-control" placeholder="e.g. Azure, Docker" />
+                <small class="text-muted">Nice to have, but not required</small>
+            </div>
+            
+            <div class="col-md-3">
+                <label class="form-label fw-bold">Min Years Experience</label>
+                <input @bind="minYearsExperience" type="number" min="0" class="form-control" placeholder="e.g. 5" />
+            </div>
+            <div class="col-md-3 d-flex align-items-end mb-3">
+                <div class="form-check">
+                    <input class="form-check-input" type="checkbox" @bind="activelyJobSeeking" id="jobSeekingCheck">
+                    <label class="form-check-label fw-bold" for="jobSeekingCheck">
+                        Only Actively Looking
+                    </label>
+                </div>
+            </div>
+            <div class="col-md-3 d-flex align-items-end mb-3">
+                <div class="form-check">
+                    <input class="form-check-input" type="checkbox" @bind="matchAllSkills" id="matchAllCheck">
+                    <label class="form-check-label fw-bold" for="matchAllCheck">
+                        Require ALL Skills
+                    </label>
+                </div>
+            </div>
+            <div class="col-md-3">
+                <label class="form-label fw-bold">Country</label>
+                <input @bind="searchCountry" class="form-control" placeholder="e.g. Canada" />
+            </div>
+            <div class="col-md-3">
+                <label class="form-label fw-bold">Region/Province</label>
+                <input @bind="searchRegion" class="form-control" placeholder="e.g. Ontario" />
+            </div>
+            <div class="col-md-3">
+                <label class="form-label fw-bold">City</label>
+                <input @bind="searchLocality" class="form-control" placeholder="e.g. Toronto" />
+            </div>
+            
+            <div class="col-md-12 d-flex align-items-center justify-content-end mt-4 border-top pt-3">
+                <div class="d-flex justify-content-end gap-2">
+                    @if (!string.IsNullOrWhiteSpace(mandatorySkills))
+                    {
+                        <button class="btn btn-outline-primary" @onclick="SaveSearch">
+                            💾 Save Search
+                        </button>
+                    }
+                    <button class="btn btn-success px-5" @onclick="Search" disabled="@isSearching">
+                        @if (isSearching)
+                        {
+                            <span class="spinner-border spinner-border-sm me-2"></span>
+                            <span>Searching...</span>
+                        }
+                        else
+                        {
+                            <span>🔍 Search</span>
+                        }
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    @if (!string.IsNullOrEmpty(feedbackMessage))
+    {
+        <div class="alert alert-info alert-dismissible fade show" role="alert">
+            @feedbackMessage
+            <button type="button" class="btn-close" @onclick="() => feedbackMessage = null"></button>
+        </div>
+    }
+
+    @if (candidates != null && candidates.Any())
+    {
+        <div class="card shadow-sm mb-4">
+            <div class="card-body p-0">
+                <table class="table table-hover mb-0">
+                    <thead class="table-light">
+                        <tr>
+                            <th class="ps-4">Candidate Name</th>
+                            <th>Title / Match Analysis</th>
+                            <th class="text-end pe-4">Action</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var c in candidates)
+                        {
+                            var missing = GetMissingMandatorySkills(c);
+                            var matchCount = GetMatchCount(c);
+                            var totalMandatory = GetMandatorySkillsList().Count;
+                            
+                            <tr>
+                                <td class="ps-4 align-middle fw-bold">
+                                    <div>@c.FullName</div>
+                                    @if (!string.IsNullOrEmpty(c.LinkedinUrl))
+                                    {
+                                        <a href="@c.LinkedinUrl" target="_blank" class="small text-decoration-none">View LinkedIn 🔗</a>
+                                    }
+                                </td>
+                                <td class="align-middle">
+                                    <div class="fw-bold">@c.JobTitle</div>
+                                    <div class="mt-1">
+                                        <span class="badge @(missing.Any() ? "bg-warning text-dark" : "bg-success")">
+                                            @(missing.Any() ? $"{matchCount}/{totalMandatory} Skills Match" : "100% Skill Match")
+                                        </span>
+                                        @if (missing.Any())
+                                        {
+                                            <span class="text-muted small ms-2">Missing: <span class="text-danger">@string.Join(", ", missing)</span></span>
+                                        }
+                                    </div>
+                                </td>
+                                <td class="text-end pe-4 align-middle">
+                                    <div class="d-flex justify-content-end gap-2">
+                                        <button class="btn btn-primary btn-sm" @onclick="() => ScoreCandidate(c)" disabled="@isScoring">
+                                            @if (isScoring && activeAnalysis == null)
+                                            {
+                                                <span class="spinner-border spinner-border-sm me-1"></span>
+                                            }
+                                            Score with AI
+                                        </button>
+                                        <button class="btn btn-outline-secondary btn-sm" @onclick="() => SaveCandidate(c, c.FullName ?? string.Empty)">
+                                            ⭐ Save
+                                        </button>
+                                    </div>
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    }
+    else if (!isSearching && hasSearched)
+    {
+        <div class="alert alert-warning">No candidates found matching those criteria.</div>
+    }
+</div>
+
+@if (activeAnalysis != null)
+{
+    <div class="modal-backdrop-custom">
+        <div class="modal-dialog modal-lg modal-dialog-centered mt-5">
+            <div class="modal-content shadow-lg border-0">
+                <div class="modal-header @GetScoreColor(activeAnalysis.FitScore) text-white">
+                    <h5 class="modal-title fw-bold">AI Evaluation: @scoringName</h5>
+                    <button type="button" class="btn-close btn-close-white" @onclick="() => activeAnalysis = null"></button>
+                </div>
+                <div class="modal-body p-4 bg-dark text-white">
+                    <div class="d-flex justify-content-between align-items-center mb-4">
+                        <h4 class="text-warning mb-0">Verdict: @activeAnalysis.Verdict</h4>
+                        <div class="text-center">
+                            <div class="h3 mb-0 fw-bold text-white">@activeAnalysis.FitScore/10</div>
+                            <small class="text-muted text-uppercase">Fit Score</small>
+                        </div>
+                    </div>
+
+                    <p class="lead text-white">@activeAnalysis.Summary</p>
+                    <hr class="border-secondary" />
+
+                    <div class="row">
+                        <div class="col-md-6 border-end border-secondary">
+                            <h6 class="text-success fw-bold mb-3">🚀 Key Strengths</h6>
+                            <ul class="list-unstyled">
+                                @if (activeAnalysis.Pros != null)
+                                {
+                                    @foreach (var pro in activeAnalysis.Pros)
+                                    {
+                                        <li class="mb-2 text-white">✅ @pro</li>
+                                    }
+                                }
+                            </ul>
+                        </div>
+                        <div class="col-md-6">
+                            <h6 class="text-danger fw-bold mb-3">⚠️ Critical Gaps</h6>
+                            <ul class="list-unstyled">
+                                @if (activeAnalysis.Cons != null)
+                                {
+                                    @foreach (var con in activeAnalysis.Cons)
+                                    {
+                                        <li class="mb-2 text-white">❌ @con</li>
+                                    }
+                                }
+                            </ul>
+                        </div>
+                    </div>
+                </div>
+                <div class="modal-footer bg-light">
+                    <button type="button" class="btn btn-secondary" @onclick="() => activeAnalysis = null">Close</button>
+                    @if (!string.IsNullOrEmpty(scoringProfileUrl))
+                    {
+                        <a href="@scoringProfileUrl" target="_blank" class="btn btn-primary">View LinkedIn</a>
+                    }
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    [SupplyParameterFromQuery(Name = "id")]
+    public int? SavedSearchId { get; set; }
+
+    private string mandatorySkills = "";
+    private string optionalSkills = "";
+    private int? minYearsExperience = null;
+    private string searchCountry = "";
+    private string searchRegion = "";
+    private string searchLocality = "";
+    private bool activelyJobSeeking = false;
+    private bool matchAllSkills = false;
+    private List<CandidateAI.Web.Models.PDLProfile> candidates = new List<CandidateAI.Web.Models.PDLProfile>();
+    
+    private bool isSearching = false;
+    private bool hasSearched = false;
+    private bool isScoring = false;
+    
+    private string rawJobDescription = "";
+    private bool isExtracting = false;
+    
+    private string scoringName = "";
+    private string scoringProfileUrl = "";
+    private AnalysisResult? activeAnalysis;
+    private string? feedbackMessage = "";
+
+    public class JDExtractResult
+    {
+        public List<string>? MandatorySkills { get; set; }
+        public List<string>? OptionalSkills { get; set; }
+        public int? MinYearsExperience { get; set; }
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (SavedSearchId.HasValue)
+        {
+            var searches = await StorageService.GetSavedSearchesAsync();
+            var search = searches.FirstOrDefault(s => s.Id == SavedSearchId.Value);
+            if (search != null)
+            {
+                var mandatoryList = JsonSerializer.Deserialize<List<string>>(search.MandatorySkillsJson ?? "[]");
+                var optionalList = JsonSerializer.Deserialize<List<string>>(search.OptionalSkillsJson ?? "[]");
+                var location = JsonSerializer.Deserialize<Dictionary<string, string>>(search.LocationJson ?? "{}");
+
+                mandatorySkills = string.Join(", ", mandatoryList ?? new List<string>());
+                optionalSkills = string.Join(", ", optionalList ?? new List<string>());
+                minYearsExperience = search.MinExperience;
+                activelyJobSeeking = search.ActiveJobSeeking;
+                
+                if (location != null)
+                {
+                    searchCountry = location.GetValueOrDefault("Country", "");
+                    searchRegion = location.GetValueOrDefault("Region", "");
+                    searchLocality = location.GetValueOrDefault("Locality", "");
+                }
+            }
+        }
+    }
+
+    private async Task Search()
+    {
+        if (string.IsNullOrWhiteSpace(mandatorySkills)) return;
+
+        isSearching = true;
+        hasSearched = true;
+        
+        var mandatorySkillsList = GetMandatorySkillsList();
+        
+        var optionalSkillsList = new List<string>();
+        if (!string.IsNullOrWhiteSpace(optionalSkills))
+        {
+            optionalSkillsList = optionalSkills
+                .Split(new[] { ',', ';' }, StringSplitOptions.RemoveEmptyEntries)
+                .Select(s => s.Trim())
+                .ToList();
+        }
+        
+        candidates = await PDLService.SearchCandidatesAsync(
+            mandatorySkillsList,
+            optionalSkillsList,
+            minYearsExperience,
+            activelyJobSeeking,
+            searchCountry, 
+            searchRegion, 
+            searchLocality,
+            matchAllSkills
+        );
+
+        // Sort by match quality (most matched skills first)
+        var mandatoryLower = mandatorySkillsList.Select(s => s.ToLower()).ToList();
+        candidates = candidates.OrderByDescending(c => 
+            c.Skills.Select(s => s.ToLower()).Intersect(mandatoryLower).Count()
+        ).ToList();
+
+        isSearching = false;
+    }
+
+    private List<string> GetMandatorySkillsList()
+    {
+        return mandatorySkills
+            .Split(new[] { ',', ';' }, StringSplitOptions.RemoveEmptyEntries)
+            .Select(s => s.Trim())
+            .Where(s => !string.IsNullOrWhiteSpace(s))
+            .ToList();
+    }
+
+    private List<string> GetMissingMandatorySkills(PDLProfile profile)
+    {
+        var mandatoryList = GetMandatorySkillsList();
+        var profileSkills = profile.Skills.Select(s => s.ToLower()).ToList();
+        return mandatoryList.Where(m => !profileSkills.Contains(m.ToLower())).ToList();
+    }
+
+    private int GetMatchCount(PDLProfile profile)
+    {
+        var mandatoryList = GetMandatorySkillsList().Select(s => s.ToLower());
+        var profileSkills = profile.Skills.Select(s => s.ToLower()).ToList();
+        return mandatoryList.Count(m => profileSkills.Contains(m));
+    }
+
+    private async Task ExtractFromJD()
+    {
+        if (string.IsNullOrWhiteSpace(rawJobDescription)) return;
+        
+        isExtracting = true;
+        try 
+        {
+            string rawJson = await AIService.ParseJobDescriptionAsync(rawJobDescription);
+            string cleanJson = rawJson.Replace("```json", "").Replace("```", "").Trim();
+            
+            var result = JsonSerializer.Deserialize<JDExtractResult>(cleanJson, new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+            if (result != null)
+            {
+                mandatorySkills = result.MandatorySkills != null ? string.Join(", ", result.MandatorySkills) : mandatorySkills;
+                optionalSkills = result.OptionalSkills != null ? string.Join(", ", result.OptionalSkills) : optionalSkills;
+                minYearsExperience = result.MinYearsExperience ?? minYearsExperience;
+                
+                feedbackMessage = "Requirements automatically extracted from Job Description!";
+            }
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"JD Extraction Error: {ex.Message}");
+            feedbackMessage = "Failed to extract requirements from JD.";
+        }
+        finally
+        {
+            isExtracting = false;
+        }
+    }
+
+    private async Task ScoreCandidate(PDLProfile profile)
+    {
+        isScoring = true;
+        scoringName = profile.FullName ?? "Candidate";
+        scoringProfileUrl = profile.LinkedinUrl ?? "";
+        activeAnalysis = null; 
+        
+        string profileText = $"Name: {profile.FullName}. Title: {profile.JobTitle}. Summary: {profile.Summary}. Skills: {string.Join(", ", profile.Skills)}";
+
+        try 
+        {
+            string context = !string.IsNullOrWhiteSpace(rawJobDescription) ? rawJobDescription : mandatorySkills;
+            string rawJson = await AIService.AnalyzeCandidateAsync(context, profileText);
+            string cleanJson = rawJson.Replace("```json", "").Replace("```", "").Trim();
+            
+            activeAnalysis = JsonSerializer.Deserialize<AnalysisResult>(cleanJson, 
+                new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Scoring Error: {ex.Message}");
+        }
+        finally
+        {
+            isScoring = false;
+        }
+    }
+
+    private async Task SaveSearch()
+    {
+        var mandatoryList = GetMandatorySkillsList();
+        var optionalList = optionalSkills.Split(new[] { ',', ';' }, StringSplitOptions.RemoveEmptyEntries).Select(s => s.Trim()).ToList();
+        
+        string name = $"Search: {mandatorySkills}";
+        await StorageService.SaveSearchAsync(name, mandatoryList, optionalList, minYearsExperience, activelyJobSeeking, searchCountry, searchRegion, searchLocality);
+        feedbackMessage = "Search criteria saved successfully!";
+    }
+
+    private async Task SaveCandidate(PDLProfile profile, string displayName)
+    {
+        await StorageService.SaveCandidateAsync(profile);
+        feedbackMessage = $"Candidate '{displayName}' saved to your pipeline successfully!";
+    }
+
+    private string GetScoreColor(int score) => score switch {
+        >= 8 => "bg-success",
+        >= 5 => "bg-warning",
+        _ => "bg-danger"
+    };
+}

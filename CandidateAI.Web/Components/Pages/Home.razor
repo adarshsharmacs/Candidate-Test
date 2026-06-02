@@ -1,0 +1,221 @@
+﻿@page "/"
+@rendermode InteractiveServer
+@using Microsoft.AspNetCore.Components.Forms
+@using System.Text.Json
+@using CandidateAI.Web.Models
+@inject CandidateAI.Web.Services.AIService AIService
+
+<PageTitle>Candidate AI Dashboard</PageTitle>
+
+
+<div class="container mt-4">
+    <h1 class="mb-4">Candidate Screener</h1>
+
+    <div class="card p-4 shadow-sm">
+        <div class="mb-3">
+            <label class="form-label fw-bold">Job Description</label>
+            <textarea class="form-control" @bind="jobDescription" rows="3" placeholder="Paste the job requirements here..."></textarea>
+        </div>
+
+        <div class="mb-3 border-top pt-3">
+            <label class="form-label fw-bold">Upload Resume (PDF)</label>
+            <InputFile OnChange="LoadFiles" class="form-control" />
+        </div>
+
+        <div class="mb-3">
+            <label class="form-label fw-bold">Candidate Profile (Manual Paste or Extracted Text)</label>
+            <textarea class="form-control" 
+                      @bind="candidateProfile" 
+                      @bind:event="oninput" 
+                      rows="8" 
+                      placeholder="Text from PDF will appear here, or you can paste manually..."></textarea>
+            
+            <div class="mt-2">
+                <span class="badge @(TokenCount > 4000 ? "bg-danger" : "bg-success")">
+                    Tokens: @TokenCount
+                </span>
+                <small class="text-muted"> (Student limit: ~5,000 tokens per request)</small>
+            </div>
+        </div>
+
+        <button class="btn btn-primary btn-lg w-100" 
+                @onclick="RunAnalysis" 
+                disabled="@(isAnalyzing || TokenCount > 5000 || string.IsNullOrWhiteSpace(candidateProfile))">
+            @if (isAnalyzing)
+            {
+                <span>Analyzing...</span>
+            }
+            else
+            {
+                <span>Score Candidate</span>
+            }
+        </button>
+    </div> @if (isAnalyzing)
+    {
+        <div class="text-center mt-5">
+            <div class="spinner-border text-primary" role="status"></div>
+            <p class="mt-2">AI is evaluating the candidate's skills...</p>
+        </div>
+    }
+    else if (parsedResult != null)
+    {
+        <div class="mt-4 animate-fadeIn">
+            <div class="card border-0 shadow-lg">
+                <div class="card-header @GetScoreColor(parsedResult.FitScore) text-white d-flex justify-content-between align-items-center">
+                    <h4 class="mb-0">Analysis Report</h4>
+                    <span class="h4 mb-0">Score: @parsedResult.FitScore/10</span>
+                </div>
+                <div class="card-body">
+                    <h5 class="fw-bold text-primary">Verdict: @parsedResult.Verdict</h5>
+                    <p class="lead">@parsedResult.Summary</p>
+
+                    <div class="row mt-4">
+                        <div class="col-md-6">
+                            <h6 class="text-success fw-bold">🚀 Key Strengths</h6>
+                            <ul class="list-group list-group-flush">
+                                @foreach (var pro in parsedResult.Pros)
+                                {
+                                    <li class="list-group-item border-0 ps-0">✅ @pro</li>
+                                }
+                            </ul>
+                        </div>
+                        <div class="col-md-6">
+                            <h6 class="text-danger fw-bold">⚠️ Gaps / Missing Skills</h6>
+                            <ul class="list-group list-group-flush">
+                                @foreach (var con in parsedResult.Cons)
+                                {
+                                    <li class="list-group-item border-0 ps-0">❌ @con</li>
+                                }
+                            </ul>
+                        </div>
+                    </div>
+                </div>
+                <div class="card-footer bg-light text-end">
+                    <button class="btn btn-outline-secondary btn-sm" @onclick="ClearAll">Analyze New Candidate</button>
+                </div>
+            </div>
+        </div>
+    }
+
+    @if (!string.IsNullOrEmpty(result))
+    {
+        <div class="mt-4 card p-4 border-info bg-light">
+            <h4 class="text-info">Analysis Result:</h4>
+            <div class="mt-2 p-3 bg-white border rounded">
+                <pre style="white-space: pre-wrap;">@result</pre>
+            </div>
+        </div>
+    }
+</div>
+
+@code {
+    private AnalysisResult? parsedResult;
+    // --- Data Variables ---
+    private string jobDescription = "";
+    private string candidateProfile = "";
+    private string result = "";
+    private bool isAnalyzing = false;
+
+    // --- Computed Properties ---
+    private int TokenCount => AIService.GetTokenCount(candidateProfile);
+private void ClearAll() {
+        jobDescription = "";
+        candidateProfile = "";
+        parsedResult = null;
+        result = "";
+    }
+
+    private string GetScoreColor(int score) => score switch {
+        >= 8 => "bg-success",
+        >= 5 => "bg-warning",
+        _ => "bg-danger"
+    };
+    
+
+    // --- Methods ---
+  private async Task LoadFiles(InputFileChangeEventArgs e)
+{
+    try 
+    {
+        Console.WriteLine("--- File Upload Triggered ---");
+        
+        var file = e.File;
+        if (file == null) 
+        {
+            Console.WriteLine("--- No file selected ---");
+            return;
+        }
+
+        Console.WriteLine($"--- File: {file.Name}, Size: {file.Size} bytes, ContentType: {file.ContentType} ---");
+
+        // Check if it's actually a PDF
+        if (!file.Name.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase))
+        {
+            candidateProfile = "Error: Please upload a PDF file.";
+            StateHasChanged();
+            return;
+        }
+
+        // Read into a MemoryStream properly
+        var maxSize = 10 * 1024 * 1024; // 10MB
+        using var ms = new MemoryStream();
+        
+        await using var stream = file.OpenReadStream(maxAllowedSize: maxSize);
+        await stream.CopyToAsync(ms); // This ensures ALL bytes are read
+        
+        Console.WriteLine($"--- Bytes Read: {ms.Length} ---");
+
+        // Reset position to beginning
+        ms.Position = 0;
+        
+        // Extract text
+        var extractedText = AIService.ExtractTextFromPdf(ms);
+
+        // Update UI
+        candidateProfile = extractedText;
+        Console.WriteLine($"--- Extraction Complete. Text Length: {candidateProfile.Length} ---");
+        
+        
+        StateHasChanged();
+    }
+    catch (Exception ex)
+    {
+        Console.WriteLine($"--- CRASH: {ex.Message} ---");
+        Console.WriteLine($"--- Stack Trace: {ex.StackTrace} ---");
+        candidateProfile = $"Error: {ex.Message}";
+        StateHasChanged();
+    }
+}
+
+
+    private async Task RunAnalysis()
+    {
+        if (string.IsNullOrWhiteSpace(jobDescription) || string.IsNullOrWhiteSpace(candidateProfile))
+        {
+            result = "Please provide both a Job Description and a Candidate Profile.";
+            return;
+        }
+
+        isAnalyzing = true;
+        parsedResult = null; // Reset previous result
+        
+        try 
+        {
+            string rawJson = await AIService.AnalyzeCandidateAsync(jobDescription, candidateProfile);
+            
+            // Clean markdown if AI included it
+            string cleanJson = rawJson.Replace("```json", "").Replace("```", "").Trim();
+            
+            parsedResult = System.Text.Json.JsonSerializer.Deserialize<CandidateAI.Web.Models.AnalysisResult>(cleanJson, 
+                new System.Text.Json.JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+        }
+        catch (Exception ex)
+        {
+            result = $"Error during analysis: {ex.Message}";
+        }
+        finally
+        {
+            isAnalyzing = false;
+        }
+    }
+}

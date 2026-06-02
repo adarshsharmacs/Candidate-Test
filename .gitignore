@@ -1,0 +1,50 @@
+# Azure DevOps CLI
+.azure/config.json
+.azure/state.json
+
+# Environment files
+.env
+.env.local
+appsettings.Development.json
+appsettings.Local.json
+**/appsettings.Development.json
+
+# Secrets and credentials
+*.key
+*.pem
+*.secret
+clients_secrets.json
+
+# dotnet
+bin/
+obj/
+*.dll
+*.exe
+*.pdb
+*.nupkg
+.vs/
+.vscode/
+*.user
+*.suo
+
+# Node (if used for frontend)
+node_modules/
+npm-debug.log
+
+# Build output
+publish/
+dist/
+
+# Local SQLite and data files
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Backups
+*.bak
+*.backup

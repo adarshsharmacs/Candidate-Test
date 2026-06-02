@@ -1,0 +1,359 @@
+@page "/outlook-com-scanner"
+@rendermode InteractiveServer
+@using System.Runtime.InteropServices
+@using CandidateAI.Web.Services
+@using CandidateAI.Web.Models
+
+<div class="container mt-5">
+    <div class="row">
+        <div class="col-md-8">
+            <h2>🖥️ Outlook Local Scanner</h2>
+            <p class="text-muted">
+                Reads your Outlook Inbox directly via COM automation — no app registration,
+                no Azure AD, no passwords. Works entirely on your local machine.
+            </p>
+
+            @if (!isWindows)
+            {
+                <div class="alert alert-warning">
+                    <strong>⚠️ Windows Required</strong><br />
+                    Outlook COM automation only works on Windows with Microsoft Outlook desktop installed.
+                    You are currently on a non-Windows platform
+                    (<code>@currentPlatform</code>).
+                    <hr />
+                    <strong>Alternatives on macOS / Linux:</strong>
+                    <ul class="mb-0 mt-1">
+                        <li>Use the <a href="/email-job-runner">Email Job Runner</a> with IMAP (Gmail App Password or Outlook IMAP).</li>
+                        <li>Export emails from Outlook as <code>.eml</code> files and use the file-upload scanner.</li>
+                    </ul>
+                </div>
+            }
+            else if (!isOutlookAvailable)
+            {
+                <div class="alert alert-danger">
+                    <strong>❌ Outlook Not Detected</strong><br />
+                    Microsoft Outlook does not appear to be installed or registered as a COM server on this machine.
+                    Install the desktop version of Microsoft Outlook and try again.
+                </div>
+            }
+            else
+            {
+                <div class="alert alert-success">
+                    ✅ <strong>Outlook is available.</strong>
+                    The scanner will connect to your default Outlook profile.
+                    Outlook does not need to be open, but a MAPI profile must be configured.
+                </div>
+            }
+
+            <div class="card mt-3">
+                <div class="card-body">
+                    <div class="mb-3">
+                        <label for="subjectFilter" class="form-label">Email Subject Filter</label>
+                        <input type="text" class="form-control" id="subjectFilter"
+                               @bind="subjectFilter"
+                               placeholder="e.g., Resume, Application, Java Developer" />
+                        <small class="text-muted">
+                            Only emails whose subject contains this text will be processed.
+                        </small>
+                    </div>
+
+                    <div class="mb-3">
+                        <label for="jobDescription" class="form-label">Job Description / Requirements</label>
+                        <textarea class="form-control" id="jobDescription"
+                                  @bind="jobDescription" rows="7"
+                                  placeholder="Paste the job requirement here..."></textarea>
+                        <small class="text-muted">
+                            Each candidate's resume or email body will be scored against this JD.
+                        </small>
+                    </div>
+
+                    <button type="button" class="btn btn-primary btn-lg"
+                            @onclick="RunScan"
+                            disabled="@(isProcessing || !isWindows || !isOutlookAvailable)">
+                        @if (isProcessing)
+                        {
+                            <span class="spinner-border spinner-border-sm me-2"
+                                  role="status" aria-hidden="true"></span>
+                            <span>Scanning Outlook…</span>
+                        }
+                        else
+                        {
+                            <span>🔍 Scan Outlook Inbox</span>
+                        }
+                    </button>
+                </div>
+            </div>
+
+            @if (progressMessages.Count > 0)
+            {
+                <div class="card mt-3">
+                    <div class="card-header fw-semibold">📋 Progress Log</div>
+                    <div class="card-body p-2"
+                         style="max-height: 200px; overflow-y: auto; background: #f8f9fa; font-family: monospace;">
+                        @foreach (var msg in progressMessages)
+                        {
+                            <div><small>@msg</small></div>
+                        }
+                    </div>
+                </div>
+            }
+
+            @if (!string.IsNullOrEmpty(errorMessage))
+            {
+                <div class="alert alert-danger mt-3">
+                    <strong>❌ Error</strong>
+                    <pre class="mb-0 mt-1" style="white-space: pre-wrap;">@errorMessage</pre>
+                </div>
+            }
+        </div>
+    </div>
+
+    @if (results.Count > 0)
+    {
+        <div class="row mt-5">
+            <div class="col-12">
+                <h3>📊 Results — @results.Count candidate(s) scored</h3>
+
+                <div class="table-responsive">
+                    <table class="table table-striped table-hover">
+                        <thead class="table-dark">
+                            <tr>
+                                <th>Name</th>
+                                <th>Email</th>
+                                <th>Score</th>
+                                <th>Summary</th>
+                                <th>Pros</th>
+                                <th>Cons</th>
+                                <th></th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var r in results.OrderByDescending(r => r.Score))
+                            {
+                                <tr>
+                                    <td><strong>@r.CandidateName</strong></td>
+                                    <td>@r.CandidateEmail</td>
+                                    <td>
+                                        <span class="badge @GetScoreBadge(r.Score)">
+                                            @r.Score / 100
+                                        </span>
+                                    </td>
+                                    <td>
+                                        <small>
+                                            @(r.Summary?.Length > 130
+                                                ? r.Summary[..130] + "…"
+                                                : r.Summary)
+                                        </small>
+                                    </td>
+                                    <td>
+                                        @if (r.Pros?.Count > 0)
+                                        {
+                                            @foreach (var p in r.Pros.Take(2))
+                                            {
+                                                <span class="badge bg-success me-1">@p</span>
+                                            }
+                                        }
+                                    </td>
+                                    <td>
+                                        @if (r.Cons?.Count > 0)
+                                        {
+                                            @foreach (var c in r.Cons.Take(2))
+                                            {
+                                                <span class="badge bg-warning text-dark me-1">@c</span>
+                                            }
+                                        }
+                                    </td>
+                                    <td>
+                                        <button class="btn btn-sm btn-info"
+                                                @onclick="@(() => ShowDetails(r))">
+                                            Details
+                                        </button>
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+
+                <button class="btn btn-success mt-2" @onclick="ExportCsv">
+                    📥 Export to CSV
+                </button>
+            </div>
+        </div>
+    }
+
+    @if (showModal && selectedResult != null)
+    {
+        <div class="modal d-block" style="background-color: rgba(0,0,0,0.5);" role="dialog">
+            <div class="modal-dialog modal-lg">
+                <div class="modal-content">
+                    <div class="modal-header">
+                        <h5 class="modal-title">Candidate Details</h5>
+                        <button type="button" class="btn-close" @onclick="CloseModal"></button>
+                    </div>
+                    <div class="modal-body">
+                        <p><strong>Name:</strong> @selectedResult.CandidateName</p>
+                        <p><strong>Email:</strong> @selectedResult.CandidateEmail</p>
+                        <p><strong>Attachment / Source:</strong> @selectedResult.FileName</p>
+                        <p>
+                            <strong>Score:</strong>
+                            <span class="badge @GetScoreBadge(selectedResult.Score)">
+                                @selectedResult.Score / 100
+                            </span>
+                        </p>
+
+                        <div class="mt-3">
+                            <h6>Summary</h6>
+                            <p>@selectedResult.Summary</p>
+                        </div>
+
+                        @if (selectedResult.Pros?.Count > 0)
+                        {
+                            <div class="mt-3">
+                                <h6>✅ What They Have</h6>
+                                <ul>
+                                    @foreach (var p in selectedResult.Pros)
+                                    {
+                                        <li>@p</li>
+                                    }
+                                </ul>
+                            </div>
+                        }
+
+                        @if (selectedResult.Cons?.Count > 0)
+                        {
+                            <div class="mt-3">
+                                <h6>❌ What They're Missing</h6>
+                                <ul>
+                                    @foreach (var c in selectedResult.Cons)
+                                    {
+                                        <li>@c</li>
+                                    }
+                                </ul>
+                            </div>
+                        }
+
+                        @if (!string.IsNullOrEmpty(selectedResult.ResumeText))
+                        {
+                            <div class="mt-3">
+                                <h6>📄 Resume / Email Body Text</h6>
+                                <div style="max-height: 300px; overflow-y: auto;
+                                            background: #f0f0f0; padding: 10px; border-radius: 4px;">
+                                    <small style="white-space: pre-wrap;">@selectedResult.ResumeText</small>
+                                </div>
+                            </div>
+                        }
+                    </div>
+                    <div class="modal-footer">
+                        <button class="btn btn-secondary" @onclick="CloseModal">Close</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    }
+</div>
+
+@code {
+    [Inject] private OutlookComService OutlookCom { get; set; } = default!;
+
+    private string subjectFilter  = "";
+    private string jobDescription = "";
+    private bool   isProcessing   = false;
+    private bool   isWindows;
+    private bool   isOutlookAvailable;
+    private string currentPlatform = "";
+    private string errorMessage   = "";
+
+    private List<string>         progressMessages = new();
+    private List<EmailJobResult> results          = new();
+    private EmailJobResult?      selectedResult;
+    private bool                 showModal = false;
+
+    protected override void OnInitialized()
+    {
+        isWindows        = RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
+        isOutlookAvailable = OutlookComService.IsOutlookAvailable();
+        currentPlatform  = RuntimeInformation.OSDescription;
+    }
+
+    private async Task RunScan()
+    {
+        errorMessage = "";
+
+        if (string.IsNullOrWhiteSpace(subjectFilter))
+        {
+            errorMessage = "Please enter a subject filter.";
+            return;
+        }
+        if (string.IsNullOrWhiteSpace(jobDescription))
+        {
+            errorMessage = "Please enter a job description.";
+            return;
+        }
+
+        isProcessing = true;
+        progressMessages.Clear();
+        results.Clear();
+        await InvokeAsync(StateHasChanged);
+
+        try
+        {
+            results = await OutlookCom.ScanInboxAsync(
+                subjectFilter,
+                jobDescription,
+                msg =>
+                {
+                    progressMessages.Add(msg);
+                    InvokeAsync(StateHasChanged);
+                });
+
+            progressMessages.Add($"✅ Done — {results.Count} candidate(s) scored.");
+        }
+        catch (Exception ex)
+        {
+            errorMessage = ex.Message;
+        }
+        finally
+        {
+            isProcessing = false;
+            await InvokeAsync(StateHasChanged);
+        }
+    }
+
+    private void ShowDetails(EmailJobResult r)
+    {
+        selectedResult = r;
+        showModal = true;
+    }
+
+    private void CloseModal()
+    {
+        showModal = false;
+        selectedResult = null;
+    }
+
+    private static string GetScoreBadge(int score) =>
+        score >= 75 ? "bg-success" :
+        score >= 50 ? "bg-warning text-dark" :
+                      "bg-danger";
+
+    private void ExportCsv()
+    {
+        // Simple CSV dump to console for now; can be wired to JS download
+        var sb = new System.Text.StringBuilder();
+        sb.AppendLine("Name,Email,Score,Summary,Pros,Cons,File");
+        foreach (var r in results.OrderByDescending(x => x.Score))
+        {
+            string pros = string.Join("; ", r.Pros ?? new());
+            string cons = string.Join("; ", r.Cons ?? new());
+            string summary = CsvEscape(r.Summary);
+            sb.AppendLine(
+                $"\"{r.CandidateName}\",\"{r.CandidateEmail}\",{r.Score}," +
+                $"\"{summary}\",\"{pros}\",\"{cons}\",\"{r.FileName}\"");
+        }
+        Console.WriteLine(sb.ToString()); // extend with IJSRuntime for browser download
+    }
+
+    private static string CsvEscape(string? value) =>
+        (value ?? string.Empty).Replace("\"", "\"\"");
+}

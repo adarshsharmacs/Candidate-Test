@@ -1,0 +1,171 @@
+@page "/saved-items"
+@using CandidateAI.Web.Models
+@using CandidateAI.Web.Services
+@rendermode InteractiveServer
+
+<PageTitle>Saved Items - CandidateAI</PageTitle>
+
+<div class="container mt-4">
+    <div class="d-flex justify-content-between align-items-center mb-4">
+        <h1 class="mb-0">Saved Items</h1>
+        @if (savedCandidates != null && savedCandidates.Any()) {
+            <button class="btn btn-outline-success" @onclick="ExportCandidatesToCsv">
+                <i class="bi bi-file-earmark-spreadsheet"></i> Export Pipeline to CSV
+            </button>
+        }
+    </div>
+
+    <ul class="nav nav-tabs mb-4" id="savedItemsTabs" role="tablist">
+        <li class="nav-item" role="presentation">
+            <button class="nav-link @(activeTab == "candidates" ? "active" : "")" @onclick='() => activeTab = "candidates"'>
+                Saved Candidates (@(savedCandidates?.Count ?? 0))
+            </button>
+        </li>
+        <li class="nav-item" role="presentation">
+            <button class="nav-link @(activeTab == "searches" ? "active" : "")" @onclick='() => activeTab = "searches"'>
+                Saved Searches (@(savedSearches?.Count ?? 0))
+            </button>
+        </li>
+    </ul>
+
+    <div class="tab-content">
+        @if (activeTab == "candidates") {
+            <div class="tab-pane fade show active">
+                @if (savedCandidates == null || !savedCandidates.Any()) {
+                    <p class="text-muted">No saved candidates yet.</p>
+                }
+                else {
+                    <div class="row row-cols-1 row-cols-md-2 g-4">
+                        @foreach (var c in savedCandidates) {
+                            <div class="col">
+                                <div class="card h-100 shadow-sm border-0 position-relative">
+                                    <div class="card-header bg-white border-bottom-0 d-flex justify-content-between align-items-center pt-3 pb-0">
+                                        <select class="form-select form-select-sm w-auto @GetStatusClass(c.Status)" 
+                                                value="@c.Status" 
+                                                @onchange="@(e => OnStatusChanged(c, e))">
+                                            <option value="Sourced">Sourced</option>
+                                            <option value="Contacted">Contacted</option>
+                                            <option value="Interviewing">Interviewing</option>
+                                            <option value="Rejected">Rejected</option>
+                                        </select>
+                                    </div>
+                                    <div class="card-body">
+                                        <h5 class="card-title">@c.FullName</h5>
+                                        <h6 class="card-subtitle mb-2 text-muted">@c.JobTitle</h6>
+                                        <p class="card-text small">@c.Summary</p>
+                                        <div class="mb-2">
+                                            @if (!string.IsNullOrEmpty(c.SkillsJson)) {
+                                                var skills = System.Text.Json.JsonSerializer.Deserialize<List<string>>(c.SkillsJson);
+                                                if (skills != null) {
+                                                    foreach (var skill in skills.Take(5)) {
+                                                        <span class="badge bg-secondary me-1">@skill</span>
+                                                    }
+                                                    if (skills.Count > 5) {
+                                                        <span class="badge bg-secondary me-1">+@(skills.Count - 5) more</span>
+                                                    }
+                                                }
+                                            }
+                                        </div>
+                                    </div>
+                                    <div class="card-footer bg-transparent border-0 d-flex flex-column gap-2 pb-3">
+                                        <div class="d-flex justify-content-between align-items-center w-100">
+                                            <button class="btn btn-sm btn-outline-info flex-grow-1 me-2" @onclick="() => DraftMessage(c)">
+                                                ✉️ Draft Outreach
+                                            </button>
+                                            @if (!string.IsNullOrEmpty(c.LinkedinUrl)) {
+                                                <a href="@c.LinkedinUrl" target="_blank" class="btn btn-sm btn-outline-primary" title="View LinkedIn">
+                                                    🔗
+                                                </a>
+                                            }
+                                        </div>
+                                        <div class="d-flex justify-content-between align-items-center mt-1">
+                                            <small class="text-muted" style="font-size: 0.75rem;">Saved on @c.DateSaved.ToLocalTime().ToString("MMM dd, yyyy")</small>
+                                            <button class="btn btn-sm btn-outline-danger border-0" title="Delete" @onclick="() => DeleteCandidate(c.Id)">
+                                                🗑️
+                                            </button>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        }
+                    </div>
+                }
+            </div>
+        }
+        else if (activeTab == "searches") {
+            <div class="tab-pane fade show active">
+                @if (savedSearches == null || !savedSearches.Any()) {
+                    <p class="text-muted">No saved searches yet.</p>
+                }
+                else {
+                    <div class="list-group shadow-sm">
+                        @foreach (var s in savedSearches) {
+                            <div class="list-group-item list-group-item-action d-flex justify-content-between align-items-start">
+                                <div class="ms-2 me-auto">
+                                    <div class="fw-bold">@s.SearchName</div>
+                                    <div class="small">
+                                        <div><strong>Mandatory:</strong> @s.MandatorySkillsJson</div>
+                                        @if (!string.IsNullOrEmpty(s.OptionalSkillsJson) && s.OptionalSkillsJson != "[]") {
+                                            <div><strong>Optional:</strong> @s.OptionalSkillsJson</div>
+                                        }
+                                        @if (s.MinExperience.HasValue) {
+                                            <div><strong>Min Exp:</strong> @(s.MinExperience) years</div>
+                                        }
+                                        @if (s.ActiveJobSeeking) {
+                                            <div><span class="badge bg-info text-dark">Actively Looking Only</span></div>
+                                        }
+                                    </div>
+                                </div>
+                                <div class="d-flex flex-column align-items-end gap-2">
+                                    <small class="text-muted">@s.DateSaved.ToLocalTime().ToString("MMM dd, yyyy")</small>
+                                    <div class="btn-group">
+                                        <button class="btn btn-sm btn-outline-success" @onclick="() => RunSearch(s)">Run Search</button>
+                                        <button class="btn btn-sm btn-outline-danger" @onclick="() => DeleteSearch(s.Id)">Delete</button>
+                                    </div>
+                                </div>
+                            </div>
+                        }
+                    </div>
+                }
+            </div>
+        }
+    </div>
+</div>
+
+@if (isDraftingModalOpen) {
+    <div class="modal-backdrop fade show" style="position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; background: rgba(0,0,0,0.6); z-index: 1050;"></div>
+    <div class="modal fade show d-block" tabindex="-1" style="z-index: 1055;">
+        <div class="modal-dialog modal-lg modal-dialog-centered">
+            <div class="modal-content shadow">
+                <div class="modal-header bg-primary text-white">
+                    <h5 class="modal-title">Drafting Outreach for @draftingName</h5>
+                    <button type="button" class="btn-close btn-close-white" @onclick="CloseDraftModal"></button>
+                </div>
+                <div class="modal-body p-4">
+                    @if (isGeneratingDraft) {
+                        <div class="text-center my-5">
+                            <div class="spinner-border text-primary" role="status"></div>
+                            <p class="mt-3">AI is writing the perfect personalized message...</p>
+                        </div>
+                    }
+                    else {
+                        <div class="mb-3">
+                            <label class="form-label text-muted small mb-1">Context (Job Info / Mandatory Skills)</label>
+                            <input @bind="draftContext" class="form-control form-control-sm mb-3" placeholder="e.g., Hiring a Senior .NET Developer for an early-stage startup..." />
+                            
+                            <label class="form-label fw-bold">Generated Message:</label>
+                            <textarea class="form-control" rows="8" @bind="draftedMessage"></textarea>
+                        </div>
+                    }
+                </div>
+                <div class="modal-footer bg-light">
+                    @if (!isGeneratingDraft) {
+                        <button type="button" class="btn btn-info text-white" @onclick="RegenerateDraft">🔄 Regenerate</button>
+                        <button type="button" class="btn btn-success" @onclick="CopyDraftToClipboard">📋 Copy Message</button>
+                    }
+                    <button type="button" class="btn btn-secondary" @onclick="CloseDraftModal">Close</button>
+                </div>
+            </div>
+        </div>
+    </div>
+}

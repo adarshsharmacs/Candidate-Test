@@ -1,0 +1,225 @@
+@page "/applicants"
+@using CandidateAI.Web.Models
+@using CandidateAI.Web.Services
+@inject OutlookService OutlookService
+@inject StorageService StorageService
+@inject IJSRuntime JSRuntime
+@rendermode InteractiveServer
+
+<PageTitle>Inbound Applicants</PageTitle>
+
+<div class="container mt-4">
+    <div class="d-flex justify-content-between align-items-center mb-4">
+        <h1>Inbound Applicants</h1>
+        <div class="d-flex gap-2">
+            <button class="btn btn-primary" @onclick="SyncEmails" disabled="@isSyncing">
+                @if (isSyncing)
+                {
+                    <span class="spinner-border spinner-border-sm me-2"></span><span>Syncing...</span>
+                }
+                else
+                {
+                    <span>🔄 Sync with Outlook</span>
+                }
+            </button>
+        </div>
+    </div>
+
+    <div class="card p-4 shadow-sm mb-4 border-info">
+        <h5 class="text-info fw-bold mb-3">🎯 Scoring Context</h5>
+        <div class="row g-3">
+            <div class="col-12">
+                <textarea @bind="jdContext" class="form-control" rows="2" placeholder="Enter Job Description or key skills to score resumes against..."></textarea>
+                <small class="text-muted">Resumes will be ranked based on this context during sync.</small>
+            </div>
+            <div class="col-md-6">
+                <label class="form-label fw-bold">Outlook User Email</label>
+                <input @bind="userEmail" class="form-control" placeholder="e.g. recruiter@company.com" />
+            </div>
+        </div>
+    </div>
+
+    @if (!string.IsNullOrEmpty(errorMessage))
+    {
+        <div class="alert alert-danger mx-2">@errorMessage</div>
+    }
+
+    @if (applicants == null)
+    {
+        <div class="text-center py-5">
+            <div class="spinner-border text-primary" role="status"></div>
+            <p class="mt-2">Loading applicants...</p>
+        </div>
+    }
+    else if (!applicants.Any())
+    {
+        <div class="alert alert-info">No inbound applicants found. Click "Sync with Outlook" to fetch new resumes.</div>
+    }
+    else
+    {
+        <div class="card shadow-sm">
+            <div class="card-body p-0">
+                <table class="table table-hover mb-0">
+                    <thead class="table-light">
+                        <tr>
+                            <th class="ps-4">Applicant</th>
+                            <th>AI Fit Score</th>
+                            <th>Status</th>
+                            <th>Summary</th>
+                            <th class="text-end pe-4">Action</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var a in applicants.OrderByDescending(x => x.Score))
+                        {
+                            <tr>
+                                <td class="ps-4 align-middle">
+                                    <div class="fw-bold">@a.FullName</div>
+                                    <div class="small text-muted">@a.Email</div>
+                                    <div class="small text-muted">Received: @a.DateReceived.ToLocalTime().ToString("MMM dd, yyyy")</div>
+                                </td>
+                                <td class="align-middle">
+                                    <div class="d-flex align-items-center">
+                                        <div class="progress flex-grow-1 me-2" style="height: 10px; min-width: 60px;">
+                                            <div class="progress-bar @GetScoreColor(a.Score)" role="progressbar" style="width: @(a.Score)%" aria-valuenow="@a.Score" aria-valuemin="0" aria-valuemax="100"></div>
+                                        </div>
+                                        <span class="fw-bold fs-5">@a.Score%</span>
+                                    </div>
+                                </td>
+                                <td class="align-middle">
+                                    <select class="form-select form-select-sm" style="width: 130px;" @onchange="(e) => UpdateStatus(a.Id, e.Value?.ToString() ?? string.Empty)">
+                                        <option selected="@(a.Status == "Applied")">Applied</option>
+                                        <option selected="@(a.Status == "Screening")">Screening</option>
+                                        <option selected="@(a.Status == "Shortlisted")">Shortlisted</option>
+                                        <option selected="@(a.Status == "Rejected")">Rejected</option>
+                                    </select>
+                                </td>
+                                <td class="align-middle" style="max-width: 300px;">
+                                    <div class="small text-truncate" title="@a.Summary">@a.Summary</div>
+                                </td>
+                                <td class="text-end pe-4 align-middle">
+                                    <div class="btn-group">
+                                        <button class="btn btn-outline-primary btn-sm" @onclick="() => ViewDetails(a)">Details</button>
+                                        <button class="btn btn-outline-danger btn-sm" @onclick="() => DeleteApplicant(a.Id)">🗑️</button>
+                                    </div>
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    }
+</div>
+
+@if (selectedApplicant != null)
+{
+    <div class="modal fade show d-block" style="background: rgba(0,0,0,0.5);" tabindex="-1">
+        <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
+            <div class="modal-content">
+                <div class="modal-header border-0 pb-0">
+                    <h5 class="modal-title">@selectedApplicant.FullName</h5>
+                    <button type="button" class="btn-close" @onclick="() => selectedApplicant = null"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="row mb-4">
+                        <div class="col-md-4 text-center">
+                            <div class="display-4 fw-bold text-primary">@selectedApplicant.Score%</div>
+                            <div class="text-uppercase small text-muted">AI Match Score</div>
+                        </div>
+                        <div class="col-md-8">
+                            <h6 class="fw-bold">AI Analysis</h6>
+                            <p class="text-muted">@selectedApplicant.Summary</p>
+                        </div>
+                    </div>
+                    <hr />
+                    <h6 class="fw-bold mb-3">Extracted Resume Text</h6>
+                    <div class="bg-light p-3 rounded" style="max-height: 400px; overflow-y: auto; white-space: pre-wrap; font-family: monospace; font-size: 0.85rem;">
+                        @selectedApplicant.ResumeText
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" @onclick="() => selectedApplicant = null">Close</button>
+                    <a href="mailto:@selectedApplicant.Email" class="btn btn-primary">Contact Candidate</a>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    private List<InboundApplicant>? applicants;
+    private bool isSyncing = false;
+    private string jdContext = "";
+    private string userEmail = "";
+    private string? errorMessage;
+    private InboundApplicant? selectedApplicant;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadApplicants();
+    }
+
+    private async Task LoadApplicants()
+    {
+        applicants = await StorageService.GetInboundApplicantsAsync();
+    }
+
+    private async Task SyncEmails()
+    {
+        if (string.IsNullOrWhiteSpace(userEmail))
+        {
+            errorMessage = "Please enter the Outlook user email address.";
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(jdContext))
+        {
+            errorMessage = "Please enter a Job Description or skills for scoring.";
+            return;
+        }
+
+        isSyncing = true;
+        errorMessage = null;
+        try 
+        {
+            await OutlookService.SyncApplicantsAsync(userEmail, jdContext);
+            await LoadApplicants();
+        }
+        catch (Exception ex)
+        {
+            errorMessage = $"Sync Error: {ex.Message}. Make sure Azure credentials are set up.";
+            Console.WriteLine(ex);
+        }
+        finally 
+        {
+            isSyncing = false;
+        }
+    }
+
+    private async Task UpdateStatus(int id, string status)
+    {
+        await StorageService.UpdateInboundApplicantStatusAsync(id, status);
+    }
+
+    private async Task DeleteApplicant(int id)
+    {
+        bool confirmed = await JSRuntime.InvokeAsync<bool>("confirm", "Are you sure you want to delete this applicant?");
+        if (confirmed)
+        {
+            await StorageService.DeleteInboundApplicantAsync(id);
+            await LoadApplicants();
+        }
+    }
+
+    private void ViewDetails(InboundApplicant applicant)
+    {
+        selectedApplicant = applicant;
+    }
+
+    private string GetScoreColor(int score) => score switch {
+        >= 80 => "bg-success",
+        >= 50 => "bg-warning",
+        _ => "bg-danger"
+    };
+}

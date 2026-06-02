@@ -1,0 +1,39 @@
+# Azure DevOps CLI Configuration
+# This file configures the project for deployment using `azd up`
+# Reference: https://learn.microsoft.com/azure/developer/azure-developer-cli/
+
+version: 1.0
+
+# Project metadata
+name: candidateai-recruiter
+metadata:
+  template: candidateai-recruiter@0.1.0
+  description: ASP.NET Core 9 Blazor Server application for email-based candidate recruiting with AI scoring
+
+# Services to deploy
+services:
+  # Main web application
+  web:
+    project: CandidateAI.Web/CandidateAI.Web.csproj
+    language: dotnet
+    host: appservice
+    
+    # Environment variables for the app
+    # These get set in App Service Configuration
+    env:
+      # Port the app listens on
+      ASPNETCORE_URLS: http://+:8080
+      # Logging
+      Logging__LogLevel__Default: Information
+
+# Infrastructure provisioning
+infra:
+  # Path to Bicep template
+  template: infra/main.bicep
+  # Parameter file
+  parameters: infra/main.parameters.json
+
+# Build hooks (optional, can be customized)
+hooks:
+  # runs before deployment, good for any pre-deployment steps
+  # prepackage: []
