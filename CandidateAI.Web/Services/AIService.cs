@@ -25,9 +25,30 @@ public class AIService
         if (_kernel != null)
             return _kernel;
 
+        var openAiApiKey = _config["OpenAI:ApiKey"];
+        var openAiModelId = _config["OpenAI:ModelId"];
+
         var deploymentName = _config["AzureOpenAI:DeploymentName"];
         var endpoint = _config["AzureOpenAI:Endpoint"];
         var apiKey = _config["AzureOpenAI:ApiKey"];
+
+        var handler = new HttpClientHandler { CheckCertificateRevocationList = false };
+        var httpClient = new HttpClient(handler);
+
+        var builder = Kernel.CreateBuilder();
+
+        // Prefer standard OpenAI when configured so non-Azure deployments can run AI features.
+        if (!string.IsNullOrEmpty(openAiApiKey) && !string.IsNullOrEmpty(openAiModelId))
+        {
+            builder.AddOpenAIChatCompletion(
+                modelId: openAiModelId,
+                apiKey: openAiApiKey,
+                httpClient: httpClient
+            );
+
+            _kernel = builder.Build();
+            return _kernel;
+        }
 
         // If configuration is missing, create a kernel without chat completion
         // This allows the app to start even if Azure OpenAI isn't configured
@@ -37,11 +58,7 @@ public class AIService
             return _kernel;
         }
 
-        // We pull the keys from your secrets, just like before
-        var handler = new HttpClientHandler { CheckCertificateRevocationList = false };
-        var httpClient = new HttpClient(handler);
-
-        var builder = Kernel.CreateBuilder();
+        // Fallback to Azure OpenAI configuration.
         builder.AddAzureOpenAIChatCompletion(
             deploymentName: deploymentName,
             endpoint: endpoint,

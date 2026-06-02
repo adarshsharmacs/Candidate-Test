@@ -11,6 +11,10 @@ services:
         value: Production
       - key: PDL__ApiKey
         sync: false
+      - key: OpenAI__ApiKey
+        sync: false
+      - key: OpenAI__ModelId
+        value: gpt-4o-mini
       - key: AzureOpenAI__Endpoint
         sync: false
       - key: AzureOpenAI__ApiKey
