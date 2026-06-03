@@ -111,7 +111,7 @@ public class PDLService
                     must = mustConditions
                 }
             },
-            size = 10,
+            size = 2,
             pretty = true
         };
         
